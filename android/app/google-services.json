@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "919715549688",
+    "project_id": "crawford-2169c",
+    "storage_bucket": "crawford-2169c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:919715549688:android:e5efefc4a6644fdc96860d",
+        "android_client_info": {
+          "package_name": "com.crawford.crawford_school_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCXWYpg_uP9oqp6V3YF3ghpqQG9qH0dHf8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
