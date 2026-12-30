@@ -1,0 +1,89 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userData() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasActiveUser() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && userData().isActive == true;
+    }
+
+    function isAdmin() {
+      return hasActiveUser() && userData().role == 'admin';
+    }
+
+    function isTeacherOrAdmin() {
+      return hasActiveUser() && userData().role in ['admin', 'teacher'];
+    }
+
+    function isValidImage() {
+      return request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isValidAcademicFile() {
+      return request.resource.size <= 10 * 1024 * 1024
+        && (request.resource.contentType.matches('image/(jpeg|jpg|png|webp)')
+            || request.resource.contentType == 'application/pdf'
+            || request.resource.contentType == 'application/msword'
+            || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    }
+
+    match /students/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidImage();
+    }
+
+    match /teachers/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidImage();
+    }
+
+    match /staff/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidImage();
+    }
+
+    match /expenses/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidImage();
+    }
+
+    match /gallery/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidImage();
+    }
+
+    match /events/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidImage();
+    }
+
+    match /diary/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isTeacherOrAdmin() && isValidAcademicFile();
+    }
+
+    match /homework/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isTeacherOrAdmin() && isValidAcademicFile();
+    }
+
+    match /study_materials/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if isTeacherOrAdmin() && isValidAcademicFile();
+    }
+
+    match /assignments/{allPaths=**} {
+      allow read: if isSignedIn();
+      allow write: if hasActiveUser() && isValidAcademicFile();
+    }
+  }
+}

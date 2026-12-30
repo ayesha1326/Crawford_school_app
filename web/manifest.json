@@ -1,11 +1,11 @@
 {
-    "name": "crawford_school_app",
-    "short_name": "crawford_school_app",
+    "name": "Crawford Grammar School Portal",
+    "short_name": "Crawford School",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#10212B",
+    "theme_color": "#10212B",
+    "description": "Crawford Grammar School Official Multi-Portal Management System",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
