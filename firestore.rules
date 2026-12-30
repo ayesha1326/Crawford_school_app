@@ -1,0 +1,730 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function adminRegConfigPath() {
+      return /databases/$(database)/documents/system_config/admin_registration;
+    }
+
+    function adminRegSecretPath() {
+      return /databases/$(database)/documents/system_config/admin_registration_secret;
+    }
+
+    function adminSetupPath() {
+      return /databases/$(database)/documents/system_config/admin_setup;
+    }
+
+    function isLiveActiveAdmin(uid) {
+      return uid is string
+        && uid.size() > 0
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/users/$(uid)).data.isActive == true;
+    }
+
+    function hasActivePrimaryAdmin() {
+      return (
+        exists(adminRegConfigPath())
+        && ('primaryAdminUid' in get(adminRegConfigPath()).data)
+        && isLiveActiveAdmin(get(adminRegConfigPath()).data.primaryAdminUid)
+      ) || (
+        !exists(adminRegConfigPath())
+        && exists(adminSetupPath())
+        && ('primaryAdminUid' in get(adminSetupPath()).data)
+        && isLiveActiveAdmin(get(adminSetupPath()).data.primaryAdminUid)
+      );
+    }
+
+    function canSelfRegisterAdmin() {
+      return !hasActivePrimaryAdmin()
+        || (
+          exists(adminRegConfigPath())
+          && ('enabled' in get(adminRegConfigPath()).data)
+          && get(adminRegConfigPath()).data.enabled == true
+        );
+    }
+
+    function hasValidAdminSecretAfterWrite() {
+      return !exists(adminRegSecretPath())
+        || !('accessCode' in get(adminRegSecretPath()).data)
+        || !(get(adminRegSecretPath()).data.accessCode is string)
+        || get(adminRegSecretPath()).data.accessCode.size() == 0
+        || (
+          existsAfter(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && ('verificationCode' in getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
+          && getAfter(/databases/$(database)/documents/admins/$(request.auth.uid)).data.verificationCode
+             == get(adminRegSecretPath()).data.accessCode
+        );
+    }
+
+    function hasValidAdminSecretOnSelfDoc() {
+      return !exists(adminRegSecretPath())
+        || !('accessCode' in get(adminRegSecretPath()).data)
+        || !(get(adminRegSecretPath()).data.accessCode is string)
+        || get(adminRegSecretPath()).data.accessCode.size() == 0
+        || (
+          ('verificationCode' in request.resource.data)
+          && request.resource.data.verificationCode == get(adminRegSecretPath()).data.accessCode
+        );
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userDocPath());
+    }
+
+    function userData() {
+      return get(userDocPath()).data;
+    }
+
+    function isActiveUser() {
+      return hasProfile() && userData().isActive == true;
+    }
+
+    function userRole() {
+      return userData().role;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && userRole() == 'admin';
+    }
+
+    function isSuperAdmin() {
+      return isAdmin()
+        && ('isSuperAdmin' in userData())
+        && userData().isSuperAdmin == true;
+    }
+
+    function isPrincipal() {
+      return isActiveUser() && userRole() == 'principal';
+    }
+
+    function isTeacher() {
+      return isActiveUser() && userRole() == 'teacher';
+    }
+
+    function isParent() {
+      return isActiveUser() && userRole() == 'parent';
+    }
+
+    function isStudent() {
+      return isActiveUser() && userRole() == 'student';
+    }
+
+    function isStaffLeadership() {
+      return isAdmin() || isPrincipal();
+    }
+
+    function unchangedField(field) {
+      return (!(field in resource.data) && !(field in request.resource.data))
+        || (field in resource.data && field in request.resource.data
+            && request.resource.data[field] == resource.data[field]);
+    }
+
+    function isUnlinkedRecord() {
+      return (!('authUid' in resource.data) || resource.data.authUid == null || resource.data.authUid == '')
+        && (!('uid' in resource.data) || resource.data.uid == '')
+        && (!('registrationStatus' in resource.data) || resource.data.registrationStatus != 'registered');
+    }
+
+    function isClaimingOwnRecord(emailField) {
+      return isSignedIn()
+        && !hasProfile()
+        && (emailField in resource.data)
+        && resource.data[emailField] == request.auth.token.email
+        && resource.data.isActive == true
+        && isUnlinkedRecord()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.authUid == request.auth.uid
+        && request.resource.data.registrationStatus == 'registered'
+        && unchangedField(emailField)
+        && unchangedField('name')
+        && unchangedField('isActive');
+    }
+
+    // First-Admin bootstrap (when no live active Admin exists) OR explicitly enabled
+    // Admin registration with configured access secret. Never depends on deleted accounts.
+    function validAdminSelfCreate(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && !exists(userDocPath())
+        && canSelfRegisterAdmin()
+        && hasValidAdminSecretAfterWrite()
+        && (hasActivePrimaryAdmin() || (
+          existsAfter(adminRegConfigPath())
+          && getAfter(adminRegConfigPath()).data.primaryAdminUid == uid
+        ))
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'admin'
+        && request.resource.data.status == 'active'
+        && request.resource.data.isActive == true;
+    }
+
+    // Normal Student/Parent registration (only student or parent role; cannot elevate to admin/teacher/principal).
+    function validStudentOrParentSelfCreate(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && !exists(userDocPath())
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role in ['student', 'parent']
+        && request.resource.data.status == 'active'
+        && request.resource.data.isActive == true
+        && request.resource.data.isSuperAdmin == false
+        && (
+          request.resource.data.role != 'parent'
+          || (
+            ('linkedStudentIds' in request.resource.data)
+            && (
+              request.resource.data.linkedStudentIds.size() == 0
+              || (
+                ('linkedRecordId' in request.resource.data)
+                && existsAfter(/databases/$(database)/documents/parents/$(request.resource.data.linkedRecordId))
+                && getAfter(/databases/$(database)/documents/parents/$(request.resource.data.linkedRecordId)).data.authUid == uid
+                && getAfter(/databases/$(database)/documents/parents/$(request.resource.data.linkedRecordId)).data.email == request.auth.token.email
+                && request.resource.data.linkedStudentIds == getAfter(/databases/$(database)/documents/parents/$(request.resource.data.linkedRecordId)).data.linkedStudentIds
+              )
+            )
+          )
+        );
+    }
+
+    // Self-registered Teacher or Principal without Admin pre-record stays pending (isActive == false) until Admin approves.
+    function validPendingStaffSelfCreate(uid) {
+      return isSignedIn()
+        && request.auth.uid == uid
+        && !exists(userDocPath())
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role in ['teacher', 'principal']
+        && request.resource.data.status == 'pending'
+        && request.resource.data.isActive == false
+        && request.resource.data.isSuperAdmin == false;
+    }
+
+    // Teacher or Principal claiming an Admin pre-created active official record.
+    function validClaimedStaffSelfCreate(uid) {
+      let r = request.resource.data.role;
+      let recId = request.resource.data.linkedRecordId;
+      return isSignedIn()
+        && request.auth.uid == uid
+        && !exists(userDocPath())
+        && request.resource.data.uid == uid
+        && request.resource.data.email == request.auth.token.email
+        && r in ['teacher', 'principal']
+        && request.resource.data.status == 'active'
+        && request.resource.data.isActive == true
+        && request.resource.data.isSuperAdmin == false
+        && recId is string && recId.size() > 0
+        && (
+          (r == 'teacher'
+            && existsAfter(/databases/$(database)/documents/teachers/$(recId))
+            && getAfter(/databases/$(database)/documents/teachers/$(recId)).data.authUid == uid
+            && getAfter(/databases/$(database)/documents/teachers/$(recId)).data.email == request.auth.token.email
+            && getAfter(/databases/$(database)/documents/teachers/$(recId)).data.isActive == true)
+          ||
+          (r == 'principal'
+            && existsAfter(/databases/$(database)/documents/principals/$(recId))
+            && getAfter(/databases/$(database)/documents/principals/$(recId)).data.authUid == uid
+            && getAfter(/databases/$(database)/documents/principals/$(recId)).data.email == request.auth.token.email
+            && getAfter(/databases/$(database)/documents/principals/$(recId)).data.isActive == true)
+        );
+    }
+
+    function teacherDocId() {
+      return ('teacherId' in userData() && userData().teacherId is string && userData().teacherId != '')
+        ? userData().teacherId
+        : (('linkedRecordId' in userData() && userData().linkedRecordId is string) ? userData().linkedRecordId : '');
+    }
+
+    function teacherHasClassAccess(studentData) {
+      let tid = teacherDocId();
+      return isTeacher()
+        && tid != ''
+        && exists(/databases/$(database)/documents/teachers/$(tid))
+        && (
+          ('All Grades' in get(/databases/$(database)/documents/teachers/$(tid)).data.assignedClasses)
+          || (('classKey' in studentData)
+              && (studentData.classKey in get(/databases/$(database)/documents/teachers/$(tid)).data.assignedClasses))
+        );
+    }
+
+    function isParentOfStudent(studentId) {
+      return isParent()
+        && ('linkedStudentIds' in userData())
+        && (studentId in userData().linkedStudentIds);
+    }
+
+    function isOwnStudentDoc(studentId) {
+      return isStudent()
+        && (
+          (('studentId' in userData()) && userData().studentId == studentId)
+          || (('linkedRecordId' in userData()) && userData().linkedRecordId == studentId)
+        );
+    }
+
+    function canReadStudentRecord(studentId) {
+      return isStaffLeadership()
+        || isParentOfStudent(studentId)
+        || isOwnStudentDoc(studentId);
+    }
+
+    // Configurable Admin registration security policy (public booleans only, never secrets).
+    match /system_config/admin_registration {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        || (isSignedIn()
+          && !hasActivePrimaryAdmin()
+          && request.resource.data.primaryAdminUid == request.auth.uid
+          && existsAfter(userDocPath())
+          && getAfter(userDocPath()).data.role == 'admin'
+          && getAfter(userDocPath()).data.isActive == true)
+        || (isSignedIn()
+          && hasActivePrimaryAdmin()
+          && canSelfRegisterAdmin()
+          && request.resource.data.enabled == false
+          && unchangedField('primaryAdminUid')
+          && existsAfter(userDocPath())
+          && getAfter(userDocPath()).data.role == 'admin'
+          && getAfter(userDocPath()).data.isActive == true);
+      allow delete: if false;
+    }
+
+    // Secret Admin registration access code (never client-readable; evaluated server-side by Rules).
+    match /system_config/admin_registration_secret {
+      allow read: if false;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Legacy setup marker preserved read-only for cleanup by active Admins.
+    match /system_config/admin_setup {
+      allow read: if true;
+      allow create, update: if false;
+      allow delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isStaffLeadership());
+
+      allow create: if isSignedIn() && (
+        (isAdmin() && request.resource.data.uid == uid)
+        || validAdminSelfCreate(uid)
+        || validStudentOrParentSelfCreate(uid)
+        || validPendingStaffSelfCreate(uid)
+        || validClaimedStaffSelfCreate(uid)
+      );
+
+      // Users cannot elevate role, linkedRecordId, status, or parent-child links.
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (request.auth.uid == uid
+          && unchangedField('role')
+          && unchangedField('uid')
+          && unchangedField('status')
+          && unchangedField('isActive')
+          && unchangedField('isSuperAdmin')
+          && unchangedField('linkedRecordId')
+          && unchangedField('officialId')
+          && unchangedField('registrationStatus')
+          && unchangedField('studentId')
+          && unchangedField('teacherId')
+          && unchangedField('principalId')
+          && unchangedField('linkedStudentIds'))
+      );
+
+      allow delete: if isAdmin();
+
+      match /tasks/{taskId} {
+        allow read, delete: if isSignedIn() && request.auth.uid == uid;
+        allow create, update: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.uid == uid
+          && request.resource.data.title is string
+          && request.resource.data.title.size() >= 2
+          && request.resource.data.title.size() <= 80
+          && request.resource.data.priorityLevel is int
+          && request.resource.data.priorityLevel >= 1
+          && request.resource.data.priorityLevel <= 5
+          && request.resource.data.isCompleted is bool;
+      }
+    }
+
+    match /admins/{adminId} {
+      allow read: if isAdmin()
+        || (isSignedIn() && (resource.data.uid == request.auth.uid || resource.data.authUid == request.auth.uid));
+      allow create: if isAdmin()
+        || (isSignedIn()
+          && adminId == request.auth.uid
+          && !exists(/databases/$(database)/documents/admins/$(adminId))
+          && canSelfRegisterAdmin()
+          && hasValidAdminSecretOnSelfDoc()
+          && existsAfter(userDocPath())
+          && getAfter(userDocPath()).data.role == 'admin'
+          && getAfter(userDocPath()).data.isActive == true);
+      allow update, delete: if isAdmin();
+    }
+
+    match /principals/{principalId} {
+      allow read: if isStaffLeadership()
+        || (isPrincipal() && (resource.data.uid == request.auth.uid || resource.data.authUid == request.auth.uid))
+        || (isSignedIn() && !hasProfile() && resource.data.email == request.auth.token.email);
+      allow create, delete: if isAdmin()
+        && (request.method == 'delete' || (
+          request.resource.data.name is string
+          && request.resource.data.employeeId is string
+          && request.resource.data.assignedRole == 'principal'
+        ));
+      allow update: if (isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.employeeId is string
+        && request.resource.data.assignedRole == 'principal')
+        || (isClaimingOwnRecord('email')
+          && unchangedField('employeeId')
+          && unchangedField('assignedRole'));
+    }
+
+    match /students/{studentId} {
+      allow read: if canReadStudentRecord(studentId)
+        || teacherHasClassAccess(resource.data)
+        || (isStudent() && (resource.data.uid == request.auth.uid || resource.data.authUid == request.auth.uid))
+        || (isParent() && ('linkedRecordId' in userData()) && ('parentIds' in resource.data) && (userData().linkedRecordId in resource.data.parentIds))
+        || (isSignedIn() && !hasProfile() && resource.data.studentEmail == request.auth.token.email);
+      allow create: if (isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.admissionNumber is string
+        && request.resource.data.admissionNumber.size() >= 2
+        && request.resource.data.monthlyFee is number
+        && request.resource.data.monthlyFee >= 0)
+        || (isSignedIn()
+          && studentId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.authUid == request.auth.uid
+          && request.resource.data.studentEmail == request.auth.token.email
+          && request.resource.data.monthlyFee == 0);
+      allow update: if (isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.admissionNumber is string
+        && request.resource.data.admissionNumber.size() >= 2
+        && request.resource.data.monthlyFee is number
+        && request.resource.data.monthlyFee >= 0)
+        || (isClaimingOwnRecord('studentEmail')
+          && resource.data.status == 'Active'
+          && unchangedField('studentCode')
+          && unchangedField('admissionNumber')
+          && unchangedField('rollNumber')
+          && unchangedField('grade')
+          && unchangedField('section')
+          && unchangedField('username')
+          && unchangedField('classId')
+          && unchangedField('classKey')
+          && unchangedField('parentId')
+          && unchangedField('parentIds')
+          && unchangedField('status')
+          && unchangedField('monthlyFee'));
+      allow delete: if isAdmin();
+    }
+
+    // Protected student username lookup mapping (resolved strictly server-side by Admin SDK).
+    match /student_usernames/{username} {
+      allow read: if isStaffLeadership()
+        || (isStudent() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /teachers/{teacherId} {
+      allow read: if isStaffLeadership()
+        || (isTeacher() && (resource.data.uid == request.auth.uid || resource.data.authUid == request.auth.uid || resource.data.email == request.auth.token.email))
+        || isParent()
+        || (isSignedIn() && !hasProfile() && resource.data.email == request.auth.token.email);
+      allow create: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.employeeId is string
+        && request.resource.data.salary is number
+        && request.resource.data.salary >= 0;
+      allow update: if (isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.employeeId is string
+        && request.resource.data.salary is number
+        && request.resource.data.salary >= 0)
+        || (isClaimingOwnRecord('email')
+          && resource.data.employmentStatus == 'Active'
+          && unchangedField('employeeId')
+          && unchangedField('assignedClasses')
+          && unchangedField('assignedSubjects')
+          && unchangedField('salary')
+          && unchangedField('employmentStatus'));
+      allow delete: if isAdmin();
+    }
+
+    match /parents/{parentId} {
+      allow read: if isStaffLeadership()
+        || (isParent() && (parentId == request.auth.uid || resource.data.uid == request.auth.uid || resource.data.authUid == request.auth.uid))
+        || (isSignedIn() && !hasProfile() && resource.data.email == request.auth.token.email);
+      allow create: if isAdmin()
+        || (isSignedIn()
+          && parentId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.authUid == request.auth.uid
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.linkedStudentIds.size() == 0);
+      allow delete: if isAdmin();
+      allow update: if isAdmin()
+        || (isClaimingOwnRecord('email')
+          && unchangedField('parentCode')
+          && unchangedField('relationship')
+          && unchangedField('linkedStudentIds'));
+    }
+
+    match /staff/{staffId} {
+      allow read: if isStaffLeadership();
+      allow create, update: if isAdmin()
+        && request.resource.data.name is string
+        && request.resource.data.employeeId is string
+        && request.resource.data.salary is number
+        && request.resource.data.salary >= 0;
+      allow delete: if isAdmin();
+    }
+
+    match /classes/{classId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /subjects/{subjectId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /libraryBooks/{bookId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /textbooks/{bookId} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /attendance/{recordId} {
+      allow read: if isStaffLeadership()
+        || isTeacher()
+        || ((isParent() && resource.data.targetType == 'student' && isParentOfStudent(resource.data.targetId))
+            || (isStudent() && resource.data.targetType == 'student' && isOwnStudentDoc(resource.data.targetId)));
+      allow create, update: if isAdmin()
+        || (isTeacher()
+          && request.resource.data.targetType == 'student'
+          && request.resource.data.markedByUid == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    match /examinations/{examId} {
+      allow read: if isStaffLeadership()
+        || isTeacher()
+        || ((isParent() || isStudent()) && resource.data.isPublished == true);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /marks/{markId} {
+      allow read: if isStaffLeadership()
+        || (isTeacher() && (resource.data.teacherUid == request.auth.uid || !('teacherUid' in resource.data)))
+        || ((isParent() && resource.data.isPublished == true && isParentOfStudent(resource.data.studentId))
+            || (isStudent() && resource.data.isPublished == true && (
+                isOwnStudentDoc(resource.data.studentId)
+                || (('studentUid' in resource.data) && resource.data.studentUid == request.auth.uid)
+              )));
+      allow create, update: if (isAdmin()
+        || (isTeacher()
+          && request.resource.data.teacherUid == request.auth.uid
+          && request.resource.data.isApproved == false))
+        && request.resource.data.obtainedMarks is number
+        && request.resource.data.totalMarks is number
+        && request.resource.data.totalMarks > 0
+        && request.resource.data.obtainedMarks >= 0
+        && request.resource.data.obtainedMarks <= request.resource.data.totalMarks;
+      allow delete: if isAdmin();
+    }
+
+    match /feeStructures/{docId} {
+      allow read: if isStaffLeadership();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isStaffLeadership()
+        || isParentOfStudent(resource.data.studentId)
+        || isOwnStudentDoc(resource.data.studentId);
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /payments/{paymentId} {
+      allow read: if isStaffLeadership()
+        || isParentOfStudent(resource.data.studentId)
+        || isOwnStudentDoc(resource.data.studentId);
+      allow create: if isAdmin()
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+      allow update, delete: if isAdmin();
+    }
+
+    match /expenses/{expenseId} {
+      allow read: if isStaffLeadership();
+      allow create, update, delete: if isAdmin()
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0;
+    }
+
+    match /inventory/{assetId} {
+      allow read: if isStaffLeadership();
+      allow create, update: if isAdmin()
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity >= 0
+        && request.resource.data.availableQuantity is int
+        && request.resource.data.availableQuantity >= 0;
+      allow delete: if isAdmin();
+    }
+
+    match /inventoryTransactions/{txId} {
+      allow read: if isStaffLeadership();
+      allow create: if isAdmin()
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity > 0;
+      allow update, delete: if isAdmin();
+    }
+
+    match /announcements/{id} {
+      allow read: if isActiveUser();
+      allow create: if isStaffLeadership()
+        || (isTeacher() && request.resource.data.issuedByUid == request.auth.uid);
+      allow update, delete: if isStaffLeadership()
+        || (isTeacher() && resource.data.issuedByUid == request.auth.uid);
+    }
+
+    match /events/{id} {
+      allow read: if true;
+      allow create, update, delete: if isStaffLeadership();
+    }
+
+    match /timetables/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /assignments/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || isTeacher();
+    }
+
+    match /class_diary/{id} {
+      allow read: if isStaffLeadership()
+        || isTeacher()
+        || (isActiveUser() && resource.data.isPublished == true);
+      allow create, update, delete: if isAdmin() || isTeacher();
+    }
+
+    match /homework/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || isTeacher();
+    }
+
+    match /study_materials/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin() || isTeacher();
+    }
+
+    match /assignment_submissions/{id} {
+      allow read: if isStaffLeadership()
+        || isTeacher()
+        || isOwnStudentDoc(resource.data.studentId)
+        || isParentOfStudent(resource.data.studentId)
+        || (isStudent() && resource.data.studentUid == request.auth.uid);
+      allow create, update: if isAdmin()
+        || isTeacher()
+        || (isStudent() && isOwnStudentDoc(request.resource.data.studentId));
+      allow delete: if isAdmin();
+    }
+
+    match /gallery/{id} {
+      allow read: if resource.data.isPublished == true || isStaffLeadership();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /notifications/{id} {
+      allow read: if isActiveUser();
+      allow create: if isStaffLeadership() || isTeacher();
+      allow update: if isAdmin()
+        || (isActiveUser()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readByUids']));
+      allow delete: if isAdmin();
+    }
+
+    match /parent_meetings/{id} {
+      allow read: if isStaffLeadership()
+        || (isParent() && resource.data.parentUid == request.auth.uid)
+        || (isTeacher() && (resource.data.teacherUid == request.auth.uid || resource.data.teacherUid == ''));
+      allow create: if isParent() && request.resource.data.parentUid == request.auth.uid;
+      allow update: if isAdmin() || isTeacher();
+      allow delete: if isAdmin();
+    }
+
+    match /academic_sessions/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /sections/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /school_settings/{id} {
+      allow read: if isActiveUser();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /feedback/{id} {
+      allow read: if isStaffLeadership();
+      allow create: if request.resource.data.subject is string
+        && request.resource.data.comments is string;
+      allow update, delete: if isAdmin();
+    }
+
+    match /campus_visits/{id} {
+      allow read: if isStaffLeadership();
+      allow create: if request.resource.data.parentName is string
+        && request.resource.data.email is string;
+      allow update, delete: if isAdmin();
+    }
+
+    match /leaveRequests/{id} {
+      allow read: if isStaffLeadership()
+        || (isTeacher() && resource.data.teacherUid == request.auth.uid);
+      allow create: if isTeacher() && request.resource.data.teacherUid == request.auth.uid;
+      allow update: if isStaffLeadership();
+      allow delete: if isAdmin();
+    }
+
+    match /admissions/{id} {
+      allow read: if isStaffLeadership();
+      allow create: if request.resource.data.studentFullName is string
+        && request.resource.data.guardianEmail is string;
+      allow update, delete: if isAdmin();
+    }
+
+    match /auditLogs/{id} {
+      allow read: if isStaffLeadership();
+      allow create: if isActiveUser();
+      allow update, delete: if false;
+    }
+  }
+}

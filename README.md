@@ -1,39 +1,65 @@
-# Crawford Grammar School — Complete Multi-Portal School Management Mobile Application
+# Crawford Grammar School — Complete Multi-Portal School Management Application
 
-> **Technology Stack:** Flutter & Dart | Material Design 3 | Android Studio  
+> **Technology Stack:** Flutter 3.47+ & Dart 3.13+ | Material Design 3 | Android & Web Ready  
 > **Brand Direction:** Crawford Grammar School Official Identity (Primary Red `#E50914`, Dark Navy `#10212B`, Pure White `#FFFFFF`)
 
 ---
 
-## 1. Quick Start / How to Run in Android Studio
+## 1. Portable Developer Setup Guide (For Any Computer / Friend's Laptop)
 
-1. **Open Project:**
-   - Launch **Android Studio**.
-   - Select **File > Open...** (or click **Open** on the Welcome dialog).
-   - Select the `crawford_school_app` folder.
-2. **Fetch Dependencies:**
-   - In Android Studio Terminal or PowerShell, run:
-     ```bash
-     flutter pub get
-     ```
-3. **Launch on Emulator, Physical Phone, or Chrome:**
-   - Start an Android emulator (e.g. Pixel running API 33/34) OR select **Chrome (web)** from the device dropdown.
-   - Click the green **Run (Play)** button or press `Shift + F10`.
+This project has been fully resolved and configured to be **100% portable**. It does not rely on any machine-specific hardcoded paths or private SDK locations.
 
+To clone and run this application on any properly configured Flutter development computer:
 
+1. **Prerequisites on Developer Machine:**
+   - Flutter SDK: `3.24.x` to `3.47.x` stable installed and added to `PATH`.
+   - Java / JDK: JDK 17 (e.g. Temurin 17 or Android Studio bundled JDK).
+   - Android Studio with Android SDK (API 34/35/36) and Android SDK Command-line Tools installed.
+2. **Setup Steps:**
+   ```bash
+   # 1. Navigate into project directory
+   cd crawford_school_app
 
-## 2. University Mid-Term Demo Credentials
+   # 2. Clean any machine-specific cached build files
+   flutter clean
 
-All four portals feature **1-click auto-fill buttons** on the Login screen, or you can enter the following credentials:
+   # 3. Fetch dependencies (automatically configures local.properties for the local machine)
+   flutter pub get
+
+   # 4. Run codebase verification
+   flutter analyze
+
+   # 5. List available devices (physical mobile, Android emulator, or Chrome)
+   flutter devices
+
+   # 6. Build debug APK
+   flutter build apk --debug
+
+   # 7. Run on connected Android device or emulator
+   flutter run -d <DEVICE_ID>
+   ```
+
+> **Why did this project fail on other machines previously?**
+> - The archive previously contained conflicting legacy Groovy `.gradle` files alongside modern Kotlin `.gradle.kts` files.
+> - An old `android/settings.gradle` script was invoking the deprecated `apply from: "$flutterSdkPath/packages/flutter_tools/gradle/app_plugin_loader.gradle"`, which Flutter explicitly fails on modern Gradle.
+> - A hardcoded `local.properties` from a specific private laptop path (`C:\Users\LAPTOP EXPERT\...`) was included in the repository.
+> - Those conflicts have now been completely fixed: the project uses standard declarative Kotlin DSL Gradle configurations compatible with modern Flutter and Gradle 8/9, and `local.properties` is regenerated dynamically on each machine.
+
+---
+
+## 2. University Demo Credentials & Access
+
+All portals support **1-click direct entry** from the Portal Selection screen, or you can enter credentials:
 
 | Portal | Email / Username | Password | User Profile |
 | :--- | :--- | :--- | :--- |
 | **Student Portal** | `student@crawford.edu.pk` | `password123` | **Sarah Ahmed** (Grade 10-A, Roll No. 24) |
-| **Parent Portal** | `parent@crawford.edu.pk` | `password123` | **Tariq Ahmed** (Father of Sarah & Rayyan) |
-| **Teacher Portal** | `teacher@crawford.edu.pk` | `password123` | **Prof. Muhammad Usman** (Senior Sciences) |
-| **Admin Portal** | `admin@crawford.edu.pk` | `password123` | **Dr. Katherine Crawford** (Principal) |
+| **Teacher Portal** | `teacher@crawford.edu.pk` | `password123` | **Prof. Muhammad Usman** (Senior Faculty & HOD) |
+| **Principal Portal**| `principal@crawford.edu.pk`| `crawford2026` | **Dr. Katherine Crawford** (Principal & CEO) |
+| **Admin Portal**   | `admin@crawford.edu.pk`   | `password123` | **Dr. Katherine Crawford** (Head of Governance) |
+| **Parent Portal**  | `parent@crawford.edu.pk`  | `password123` | **Tariq Ahmed** (Father of Sarah & Rayyan) |
 
-
+> **Pro-Tip for Presentation:** You can click **"Quick Switch Portal"** directly from the Navigation Drawer or Settings at any time to demonstrate all 4 dashboards without logging out!
 
 ---
 

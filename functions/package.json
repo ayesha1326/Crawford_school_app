@@ -1,0 +1,16 @@
+{
+  "name": "crawford-school-functions",
+  "description": "Crawford Grammar School secure Firebase Admin SDK backend for username authentication, password recovery, and account provisioning.",
+  "engines": {
+    "node": "20"
+  },
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/auth_logic.test.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.0.0"
+  }
+}
